@@ -1,0 +1,10 @@
+flask==3.0.0
+flask-cors==4.0.0
+requests==2.31.0
+pandas==2.1.0
+beautifulsoup4==4.12.0
+lxml==4.9.3
+yfinance==0.2.31
+newsapi-python==0.2.7
+schedule==1.2.0
+gunicorn==21.2.0

@@ -1,0 +1,122 @@
+
+from flask import Flask, jsonify, render_template, request
+from flask_cors import CORS
+import requests
+from bs4 import BeautifulSoup
+import yfinance as yf
+from datetime import datetime
+from collections import Counter
+
+app = Flask(__name__, static_folder='.', static_url_path='')
+CORS(app)
+
+CHARTINK_URL = "https://chartink.com/screener/hvq-hvy-hve-atfinallynitin-24"
+NSE_52W_URL = "https://www.nseindia.com/market-data/52-week-high-equity-market"
+
+def get_with_retry(url, max_retries=3):
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+    for i in range(max_retries):
+        try:
+            response = requests.get(url, headers=headers, timeout=10)
+            if response.status_code == 200:
+                return response
+        except:
+            pass
+    return None
+
+@app.route('/')
+def index():
+    return render_template('standalone.html')
+
+@app.route('/standalone.html')
+def standalone():
+    return render_template('standalone.html')
+
+@app.route('/api/dashboard')
+def get_dashboard():
+    """Returns combined stock data from all sources"""
+
+    # Mock data for testing (replace with real scraping in production)
+    chartink_stocks = [
+        {"symbol": "RELIANCE", "price": "2,890.50", "change": "+1.2%"},
+        {"symbol": "TCS", "price": "4,120.00", "change": "+0.8%"},
+        {"symbol": "INFY", "price": "1,780.25", "change": "-0.3%"},
+        {"symbol": "HDFCBANK", "price": "1,650.00", "change": "+0.5%"},
+        {"symbol": "RELIANCE", "price": "2,890.50", "change": "+1.2%"},  # Duplicate
+        {"symbol": "ICICI", "price": "1,080.00", "change": "+2.1%"},
+    ]
+
+    high_52w = [
+        {"symbol": "TATASTEEL", "series": "EQ", "ltp": "185.50", "pct_change": "+3.2%", "new_52w_high": "Yes"},
+        {"symbol": "ADANIENT", "series": "EQ", "ltp": "3,420.00", "pct_change": "+2.8%", "new_52w_high": "Yes"},
+        {"symbol": "BAJFINANCE", "series": "EQ", "ltp": "7,850.00", "pct_change": "+1.5%", "new_52w_high": "Yes"},
+        {"symbol": "WIPRO", "series": "EQ", "ltp": "485.25", "pct_change": "+0.9%", "new_52w_high": "Yes"},
+    ]
+
+    volume_spurt = [
+        {"symbol": "ZOMATO", "volume": "45.2M", "volume_ratio": "3.5x"},
+        {"symbol": "PAYTM", "volume": "32.8M", "volume_ratio": "2.8x"},
+        {"symbol": "BHARTIARTL", "volume": "28.5M", "volume_ratio": "2.2x"},
+    ]
+
+    # Find duplicates
+    symbols = [s["symbol"] for s in chartink_stocks]
+    duplicates = {sym: cnt for sym, cnt in Counter(symbols).items() if cnt > 1}
+
+    return jsonify({
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "chartink_stocks": chartink_stocks,
+        "52_week_high": high_52w,
+        "volume_spurt": volume_spurt,
+        "duplicates": duplicates,
+        "total_stocks": len(chartink_stocks) + len(high_52w) + len(volume_spurt)
+    })
+
+@app.route('/api/stock/<symbol>/news')
+def get_stock_news(symbol):
+    """Get news for a stock"""
+    try:
+        stock = yf.Ticker(f"{symbol}.NS")
+        news_list = []
+        if hasattr(stock, 'news') and stock.news:
+            for item in stock.news[:5]:
+                news_list.append({
+                    "title": item.get("title", "No title"),
+                    "link": item.get("link", ""),
+                    "publisher": item.get("publisher", ""),
+                    "publish_time": datetime.fromtimestamp(item.get("providerPublishTime", 0)).strftime("%Y-%m-%d %H:%M") if item.get("providerPublishTime") else ""
+                })
+        return jsonify({"symbol": symbol, "news": news_list})
+    except Exception as e:
+        return jsonify({"symbol": symbol, "news": [], "error": str(e)})
+
+@app.route('/api/stock/<symbol>/details')
+def get_stock_details(symbol):
+    """Get stock details"""
+    try:
+        stock = yf.Ticker(f"{symbol}.NS")
+        info = stock.info
+
+        # Fallback for Indian stocks that might not have .NS
+        if not info or info == {}:
+            stock = yf.Ticker(symbol)
+            info = stock.info
+
+        return jsonify({
+            "symbol": symbol,
+            "current_price": info.get("currentPrice") or info.get("regularMarketPrice"),
+            "previous_close": info.get("previousClose"),
+            "open": info.get("open"),
+            "day_high": info.get("dayHigh"),
+            "day_low": info.get("dayLow"),
+            "52_week_high": info.get("fiftyTwoWeekHigh"),
+            "52_week_low": info.get("fiftyTwoWeekLow"),
+            "market_cap": info.get("marketCap"),
+            "pe_ratio": info.get("trailingPE"),
+            "name": info.get("shortName", symbol)
+        })
+    except Exception as e:
+        return jsonify({"error": str(e), "symbol": symbol}), 404
+
+if __name__ == "__main__":
+    app.run(debug=True, host="0.0.0.0", port=5000)

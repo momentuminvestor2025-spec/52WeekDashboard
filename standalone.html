@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Daily Stock Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            color: #e0e0e0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 2rem 0;
+            margin-bottom: 2rem;
+        }
+        .stat-card {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            padding: 1.5rem;
+            text-align: center;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        .stat-card h3 { font-size: 2.5rem; color: #fff; margin: 0; }
+        .stat-card p { color: rgba(255,255,255,0.8); margin: 0; }
+        .stock-item {
+            background: rgba(255,255,255,0.05);
+            padding: 1rem;
+            margin-bottom: 0.5rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .stock-item:hover { background: rgba(255,255,255,0.15); transform: translateX(5px); }
+        .stock-item.selected { background: rgba(102,126,234,0.3); border-left: 3px solid #667eea; }
+        .positive { color: #43e97b; font-weight: 600; }
+        .negative { color: #f5576c; font-weight: 600; }
+        .news-item { background: rgba(255,255,255,0.05); padding: 1rem; border-radius: 8px; margin-bottom: 1rem; }
+        .news-title { color: #4facfe; text-decoration: none; }
+        .loading { text-align: center; padding: 3rem; color: #fff; }
+        .nav-btn {
+            background: rgba(255,255,255,0.1);
+            border: none;
+            color: #fff;
+            padding: 0.75rem 1.5rem;
+            margin: 0.25rem;
+            border-radius: 8px;
+        }
+        .nav-btn.active { background: rgba(255,255,255,0.3); font-weight: 600; }
+        .alert-custom {
+            background: rgba(255,193,7,0.2);
+            border: 1px solid rgba(255,193,7,0.5);
+            color: #ffc107;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="container">
+            <h1 class="text-white mb-2">📈 Daily Stock Ideas Dashboard</h1>
+            <p class="text-white-50">Chartink HVQ/HVY/HVE + NSE 52 Week High + Volume Spurt</p>
+        </div>
+    </div>
+
+    <div class="container" id="app">
+        <div class="loading" id="loading">
+            <div class="spinner-border text-light" role="status"></div>
+            <h4 class="mt-3">Loading dashboard...</h4>
+        </div>
+
+        <div id="content" style="display: none;">
+            <!-- Stats -->
+            <div class="row g-3 mb-4">
+                <div class="col-md-3"><div class="stat-card"><h3 id="totalStocks">0</h3><p>Total Stocks</p></div></div>
+                <div class="col-md-3"><div class="stat-card" style="background: linear-gradient(135deg, #f093fb, #f5576c);"><h3 id="duplicateCount">0</h3><p>Duplicates</p></div></div>
+                <div class="col-md-3"><div class="stat-card" style="background: linear-gradient(135deg, #4facfe, #00f2fe);"><h3 id="chartinkCount">0</h3><p>Chartink</p></div></div>
+                <div class="col-md-3"><div class="stat-card" style="background: linear-gradient(135deg, #43e97b, #38f9d7);"><h3 id="high52wCount">0</h3><p>52 Week High</p></div></div>
+            </div>
+
+            <!-- Duplicates Alert -->
+            <div id="duplicatesAlert" class="alert alert-custom mb-4" style="display: none;">
+                <h5>⚠️ Stocks Appearing More Than Once:</h5>
+                <div id="duplicatesList"></div>
+            </div>
+
+            <!-- Navigation -->
+            <div class="mb-4">
+                <button class="nav-btn active" onclick="filterStocks('all')">All (<span id="navAll">0</span>)</button>
+                <button class="nav-btn" onclick="filterStocks('chartink')">Chartink (<span id="navChartink">0</span>)</button>
+                <button class="nav-btn" onclick="filterStocks('52week')">52 Week High (<span id="nav52week">0</span>)</button>
+                <button class="nav-btn" onclick="filterStocks('volume')">Volume Spurt (<span id="navVolume">0</span>)</button>
+                <button class="btn btn-primary float-end" onclick="fetchData()">🔄 Refresh</button>
+            </div>
+
+            <div class="row">
+                <div class="col-lg-8">
+                    <div class="stock-item" style="background: rgba(255,255,255,0.05); padding: 1rem; border-radius: 8px;">
+                        <h4 class="text-white mb-3">📊 Stock List</h4>
+                        <div id="stockList"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="stock-item" style="background: rgba(255,255,255,0.05); padding: 1rem; border-radius: 8px;">
+                        <h4 class="text-white mb-3">📋 Stock Details</h4>
+                        <div id="stockDetails">
+                            <p class="text-muted text-center">Click a stock to view details and news</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let allStocks = [];
+        let currentFilter = 'all';
+        let selectedStock = null;
+
+        async function fetchData() {
+            try {
+                const response = await fetch('/api/dashboard');
+                const data = await response.json();
+
+                // Combine all stocks
+                allStocks = [
+                    ...data.chartink_stocks.map(s => ({...s, source: 'Chartink'})),
+                    ...data['52_week_high'].map(s => ({...s, source: '52Week'})),
+                    ...data.volume_spurt.map(s => ({...s, source: 'Volume'}))
+                ];
+
+                updateUI(data);
+            } catch (error) {
+                console.error('Error:', error);
+                document.getElementById('loading').innerHTML = '<h4 class="text-danger">Error loading data. Make sure backend is running on port 5000.</h4>';
+            }
+        }
+
+        function updateUI(data) {
+            document.getElementById('loading').style.display = 'none';
+            document.getElementById('content').style.display = 'block';
+
+            document.getElementById('totalStocks').textContent = allStocks.length;
+            document.getElementById('duplicateCount').textContent = Object.keys(data.duplicates || {}).length;
+            document.getElementById('chartinkCount').textContent = data.chartink_stocks.length;
+            document.getElementById('high52wCount').textContent = data['52_week_high'].length;
+
+            // Update nav counts
+            document.getElementById('navAll').textContent = allStocks.length;
+            document.getElementById('navChartink').textContent = data.chartink_stocks.length;
+            document.getElementById('nav52week').textContent = data['52_week_high'].length;
+            document.getElementById('navVolume').textContent = data.volume_spurt.length;
+
+            // Duplicates
+            if (Object.keys(data.duplicates || {}).length > 0) {
+                document.getElementById('duplicatesAlert').style.display = 'block';
+                const list = Object.entries(data.duplicates)
+                    .map(([sym, cnt]) => `<span class="badge bg-warning text-dark me-2">${sym}: ${cnt}x</span>`)
+                    .join('');
+                document.getElementById('duplicatesList').innerHTML = list;
+            }
+
+            filterStocks('all');
+        }
+
+        function filterStocks(filter) {
+            currentFilter = filter;
+            document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
+            event.target.classList.add('active');
+
+            const filtered = filter === 'all' 
+                ? allStocks 
+                : allStocks.filter(s => {
+                    if (filter === 'chartink') return s.source === 'Chartink';
+                    if (filter === '52week') return s.source === '52Week';
+                    if (filter === 'volume') return s.source === 'Volume';
+                    return true;
+                });
+
+            renderStockList(filtered);
+        }
+
+        function renderStockList(stocks) {
+            const list = document.getElementById('stockList');
+            list.innerHTML = stocks.map((s, i) => `
+                <div class="${selectedStock === s ? 'selected' : ''}" onclick="selectStock(${i})">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong class="text-white">${s.symbol || s[0]}</strong>
+                            <small class="text-muted ms-2">${s.source}</small>
+                        </div>
+                        <div>
+                            ${s.ltp ? `<span class="text-success">₹${s.ltp}</span>` : ''}
+                            ${s.pct_change ? `<span class="${parseFloat(s.pct_change) >= 0 ? 'positive' : 'negative'} ms-2">${s.pct_change}</span>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function selectStock(index) {
+            const stock = allStocks[index];
+            selectedStock = stock;
+            renderStockList(currentFilter === 'all' ? allStocks : allStocks.filter(s => {
+                if (currentFilter === 'chartink') return s.source === 'Chartink';
+                if (currentFilter === '52week') return s.source === '52Week';
+                if (currentFilter === 'volume') return s.source === 'Volume';
+                return true;
+            }));
+
+            try {
+                const resp = await fetch(`/api/stock/${stock.symbol}/details`);
+                const details = await resp.json();
+
+                const newsResp = await fetch(`/api/stock/${stock.symbol}/news`);
+                const newsData = await newsResp.json();
+
+                document.getElementById('stockDetails').innerHTML = `
+                    <h5 class="text-white">${stock.symbol}</h5>
+                    ${details.current_price ? `<p class="text-success fs-4">₹${details.current_price.toFixed(2)}</p>` : ''}
+                    <table class="table table-sm table-borderless text-white">
+                        <tr><td>Prev Close:</td><td class="text-end">₹${details.previous_close?.toFixed(2) || '-'}</td></tr>
+                        <tr><td>Day High:</td><td class="text-end">₹${details.day_high?.toFixed(2) || '-'}</td></tr>
+                        <tr><td>Day Low:</td><td class="text-end">₹${details.day_low?.toFixed(2) || '-'}</td></tr>
+                        <tr><td>52W High:</td><td class="text-end">₹${details['52_week_high']?.toFixed(2) || '-'}</td></tr>
+                        <tr><td>52W Low:</td><td class="text-end">₹${details['52_week_low']?.toFixed(2) || '-'}</td></tr>
+                    </table>
+                    <h6 class="text-white mt-3">📰 Latest News</h6>
+                    ${newsData.news && newsData.news.length ? 
+                        newsData.news.slice(0,3).map(n => `
+                            <div class="news-item">
+                                <a href="${n.link}" target="_blank" class="news-title">${n.title}</a>
+                                <small class="text-muted">${n.publisher} • ${n.publish_time}</small>
+                            </div>
+                        `).join('') 
+                        : '<p class="text-muted">No news available</p>'
+                    }
+                `;
+            } catch (e) {
+                document.getElementById('stockDetails').innerHTML = '<p class="text-muted">Details not available</p>';
+            }
+        }
+
+        // Initial fetch
+        fetchData();
+        setInterval(fetchData, 300000); // Refresh every 5 min
+    </script>
+</body>
+</html>
